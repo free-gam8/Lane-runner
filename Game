@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Lane Runner - Balanced Speed</title>
+
+<style>
+body {
+  margin:0;
+  overflow:hidden;
+  font-family:system-ui;
+  background:#050510;
+  color:white;
+}
+
+#topBar{
+  position:absolute;
+  top:0;
+  width:100%;
+  padding:12px;
+  display:flex;
+  justify-content:space-between;
+  font-size:16px;
+  background:rgba(0,0,0,0.4);
+  backdrop-filter: blur(10px);
+  box-sizing:border-box;
+}
+
+#boostBar{
+  position:absolute;
+  top:50px;
+  left:10%;
+  width:80%;
+  height:6px;
+  background:rgba(255,255,255,0.2);
+  border-radius:10px;
+  overflow:hidden;
+}
+
+#boostFill{
+  height:100%;
+  width:0%;
+  background:yellow;
+}
+
+.screen{
+  position:absolute;
+  width:100%;
+  height:100%;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  background:rgba(0,0,0,0.6);
+}
+
+.card{
+  background:rgba(20,20,40,0.95);
+  padding:20px;
+  border-radius:15px;
+  width:80%;
+  max-width:300px;
+  text-align:center;
+}
+
+button{
+  margin-top:10px;
+  padding:12px;
+  width:100%;
+  border:none;
+  border-radius:10px;
+  background:linear-gradient(45deg,#00c6ff,#0072ff);
+  color:white;
+}
+
+canvas{display:block;}
+</style>
+</head>
+
+<body>
+
+<div id="topBar">
+  <div id="coins">Coins: 0</div>
+  <div>Lane Runner</div>
+</div>
+
+<div id="boostBar"><div id="boostFill"></div></div>
+
+<!-- MENU -->
+<div id="menu" class="screen">
+  <div class="card">
+    <h2>Lane Runner</h2>
+    <button onclick="startGame()">Play</button>
+    <button onclick="openShop()">Shop</button>
+  </div>
+</div>
+
+<!-- GAME OVER -->
+<div id="gameOver" class="screen" style="display:none;">
+  <div class="card">
+    <h2>Game Over</h2>
+    <p id="runCoins"></p>
+    <button onclick="restart()">Retry</button>
+    <button onclick="openShopFromGameOver()">Shop</button>
+  </div>
+</div>
+
+<!-- SHOP -->
+<div id="shop" class="screen" style="display:none;">
+  <div class="card">
+    <h2>Shop</h2>
+    <div id="shopContent"></div>
+    <button onclick="closeShop()">Back</button>
+  </div>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+const c=document.getElementById("game");
+const ctx=c.getContext("2d");
+
+c.width=innerWidth;
+c.height=innerHeight;
+
+const lanes=[c.width*0.2,c.width*0.5,c.width*0.8];
+
+let lane=1;
+let x=lanes[lane];
+let y=c.height-120;
+
+let coins=0;
+let totalCoins=parseInt(localStorage.getItem("coins"))||0;
+
+let upgrades={
+  boost:parseInt(localStorage.getItem("boost"))||1,
+  coin:parseInt(localStorage.getItem("coin"))||1
+};
+
+let obstacles=[], coinItems=[], boosts=[];
+let running=false;
+
+// INVINCIBILITY
+let invincible=false;
+let boostEnd=0;
+
+// SPEED SYSTEM
+let baseSpeed=3;
+let speedCap=7;
+
+// TICK SYSTEM
+let lastTick=0;
+const tickRate=2500;
+
+// ---------------- GAME START ----------------
+
+function startGame(){
+  document.getElementById("menu").style.display="none";
+  running=true;
+}
+
+function restart(){
+  obstacles=[]; coinItems=[]; boosts=[];
+  coins=0;
+  invincible=false;
+  baseSpeed=3;
+  running=true;
+  document.getElementById("gameOver").style.display="none";
+}
+
+// ---------------- SHOP ----------------
+
+function openShop(){
+  document.getElementById("menu").style.display="none";
+  document.getElementById("shop").style.display="flex";
+  renderShop();
+}
+
+function openShopFromGameOver(){
+  document.getElementById("gameOver").style.display="none";
+  document.getElementById("shop").style.display="flex";
+  renderShop();
+}
+
+function closeShop(){
+  document.getElementById("shop").style.display="none";
+  document.getElementById("menu").style.display="flex";
+}
+
+function renderShop(){
+  document.getElementById("shopContent").innerHTML=`
+    Coins: ${totalCoins}<br><br>
+
+    Boost Lv.${upgrades.boost}
+    <button onclick="buy('boost')">Upgrade (50)</button><br><br>
+
+    Coin Lv.${upgrades.coin}
+    <button onclick="buy('coin')">Upgrade (50)</button>
+  `;
+}
+
+function buy(type){
+  if(totalCoins>=50){
+    totalCoins-=50;
+    upgrades[type]++;
+    localStorage.setItem(type,upgrades[type]);
+    localStorage.setItem("coins",totalCoins);
+    renderShop();
+  }
+}
+
+// ---------------- GAME LOGIC ----------------
+
+function laneSafe(l){
+  return !obstacles.some(o=>o.lane===l && o.y<200);
+}
+
+function spawnTick(){
+  obstacles.push({lane:Math.floor(Math.random()*3),y:-50});
+
+  let coinLane=Math.floor(Math.random()*3);
+  if(laneSafe(coinLane)){
+    coinItems.push({lane:coinLane,y:-50});
+  }
+
+  if(Math.random()<0.3){
+    let bLane=Math.floor(Math.random()*3);
+    if(laneSafe(bLane)){
+      boosts.push({lane:bLane,y:-50});
+    }
+  }
+}
+
+function update(t){
+  if(!running) return;
+
+  // SPEED INCREASE + CAP
+  baseSpeed += 0.02;
+  if(baseSpeed > speedCap) baseSpeed = speedCap;
+
+  let speed = baseSpeed + coins*0.005;
+
+  document.getElementById("coins").innerText =
+    "Coins: "+coins+" | Total: "+totalCoins;
+
+  // TICKS
+  if(t-lastTick>tickRate){
+    spawnTick();
+    lastTick=t;
+  }
+
+  // OBSTACLES
+  obstacles.forEach(o=>{
+    o.y+=speed;
+    if(!invincible && o.lane===lane && o.y>y-40 && o.y<y+40){
+      endGame();
+    }
+  });
+
+  // COINS
+  coinItems.forEach(cn=>{
+    cn.y+=speed;
+    if(cn.lane===lane && cn.y>y-40 && cn.y<y+40){
+      coins++;
+      totalCoins++;
+      cn.y=9999;
+    }
+  });
+
+  // BOOSTS (INVINCIBILITY)
+  boosts.forEach(b=>{
+    b.y+=speed;
+    if(b.lane===lane && b.y>y-40 && b.y<y+40){
+      invincible=true;
+      boostEnd=t+3000;
+      b.y=9999;
+    }
+  });
+
+  if(invincible){
+    let r=boostEnd-t;
+    document.getElementById("boostFill").style.width=(r/3000*100)+"%";
+    if(r<=0) invincible=false;
+  }
+
+  obstacles=obstacles.filter(o=>o.y<c.height);
+  coinItems=coinItems.filter(o=>o.y<c.height);
+  boosts=boosts.filter(o=>o.y<c.height);
+
+  x+=(lanes[lane]-x)*0.2;
+}
+
+function draw(){
+  ctx.fillStyle="#050510";
+  ctx.fillRect(0,0,c.width,c.height);
+
+  // player
+  ctx.fillStyle=invincible?"gold":"cyan";
+  ctx.shadowBlur=invincible?25:10;
+  ctx.shadowColor="yellow";
+  ctx.fillRect(x-20,y,40,40);
+  ctx.shadowBlur=0;
+
+  // obstacles
+  ctx.fillStyle="red";
+  obstacles.forEach(o=>{
+    ctx.fillRect(lanes[o.lane]-22,o.y,44,20);
+  });
+
+  // coins
+  ctx.fillStyle="gold";
+  coinItems.forEach(cn=>{
+    ctx.beginPath();
+    ctx.arc(lanes[cn.lane],cn.y,10,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  // boosts
+  ctx.fillStyle="yellow";
+  boosts.forEach(b=>{
+    let px=lanes[b.lane];
+    ctx.beginPath();
+    ctx.moveTo(px,b.y-12);
+    ctx.lineTo(px+12,b.y);
+    ctx.lineTo(px,b.y+12);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function loop(t=0){
+  update(t);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function endGame(){
+  running=false;
+  document.getElementById("gameOver").style.display="flex";
+  document.getElementById("runCoins").innerText="Run Coins: "+coins;
+}
+
+/* CONTROLS */
+document.addEventListener("touchstart",e=>{
+  let xPos=e.touches[0].clientX;
+  if(xPos<c.width/2 && lane>0) lane--;
+  if(xPos>=c.width/2 && lane<2) lane++;
+});
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="ArrowLeft"&&lane>0) lane--;
+  if(e.key==="ArrowRight"&&lane<2) lane++;
+});
+
+loop();
+</script>
+
+</body>
+</html>
